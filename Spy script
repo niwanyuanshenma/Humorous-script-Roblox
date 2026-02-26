@@ -1,0 +1,279 @@
+local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/renlua/Script-Tutorial/refs/heads/main/WareUI.lua"))()
+local window = library:new("循环控制脚本")
+local Tab = window:Tab("主要控制")
+local section = Tab:section("循环控制", true)
+
+-- 循环控制变量
+local isLooping = false
+local loopThread = nil
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local args = {}  -- 命令参数，格式 { "命令" }
+
+-- 循环设置
+local loopInterval = 0.1          -- 间隔（秒）
+local loopLimit = 0               -- 次数限制（0=无限）
+local timeLimit = 0               -- 时间限制（秒，0=无限）
+local currentLoopCount = 0
+local startTime = 0
+local showExecutionResult = false -- 是否显示每次执行的结果
+
+-- 启动循环
+local function startLoop()
+    if isLooping then return end
+    if #args == 0 or args[1] == "" then
+        print("请先选择或输入要执行的命令！")
+        return
+    end
+
+    isLooping = true
+    currentLoopCount = 0
+    startTime = os.clock()
+    print("循环已启动，命令: " .. args[1])
+    if timeLimit > 0 then
+        print("时间限制: " .. timeLimit .. " 秒")
+    end
+
+    loopThread = task.spawn(function()
+        while isLooping do
+            -- 次数限制检查
+            if loopLimit > 0 and currentLoopCount >= loopLimit then
+                print("达到循环次数限制，已停止。共执行 " .. currentLoopCount .. " 次")
+                isLooping = false
+                break
+            end
+
+            -- 时间限制检查
+            if timeLimit > 0 and (os.clock() - startTime) >= timeLimit then
+                print("达到时间限制 (" .. timeLimit .. " 秒)，已停止。共执行 " .. currentLoopCount .. " 次")
+                isLooping = false
+                break
+            end
+
+            -- 执行远程调用
+            local success, err = pcall(function()
+                ReplicatedStorage.Remotes.InputCommand:FireServer(unpack(args))
+            end)
+
+            if success then
+                currentLoopCount = currentLoopCount + 1
+                if showExecutionResult then
+                    print("执行成功 (第 " .. currentLoopCount .. " 次)")
+                end
+            else
+                warn("执行失败:", err)
+                if showExecutionResult then
+                    print("执行失败: " .. tostring(err))
+                end
+                -- 可选：失败后是否停止循环？这里保留原逻辑：失败则停止
+                isLooping = false
+                break
+            end
+
+            task.wait(loopInterval)
+        end
+
+        -- 循环结束收尾
+        print("循环已停止，共执行 " .. currentLoopCount .. " 次")
+        loopThread = nil
+    end)
+end
+
+-- 停止循环
+local function stopLoop()
+    isLooping = false
+    if loopThread then
+        task.cancel(loopThread)
+        loopThread = nil
+    end
+    print("循环已手动停止，共执行 " .. currentLoopCount .. " 次")
+end
+
+-- 保存配置到文件
+local function saveConfig()
+    local config = {
+        command = args[1] or "",
+        interval = loopInterval,
+        loopLimit = loopLimit,
+        timeLimit = timeLimit,
+        showResult = showExecutionResult
+    }
+    local success, err = pcall(function()
+        writefile("loop_config.json", game:GetService("HttpService"):JSONEncode(config))
+    end)
+    if success then
+        print("配置已保存到 loop_config.json")
+    else
+        warn("保存失败:", err)
+    end
+end
+
+-- 加载配置从文件
+local function loadConfig()
+    local success, data = pcall(function()
+        return readfile("loop_config.json")
+    end)
+    if not success then
+        print("没有找到配置文件，使用默认设置")
+        return
+    end
+
+    local decoded, decodeErr = pcall(function()
+        return game:GetService("HttpService"):JSONDecode(data)
+    end)
+    if not decoded then
+        warn("配置文件解析失败:", decodeErr)
+        return
+    end
+
+    local config = decoded
+    if config.command and config.command ~= "" then
+        args = {config.command}
+        print("已加载命令: " .. config.command)
+    end
+    if config.interval then
+        loopInterval = config.interval
+        print("已加载间隔: " .. loopInterval .. " 秒")
+    end
+    if config.loopLimit then
+        loopLimit = config.loopLimit
+        print("已加载次数限制: " .. (loopLimit == 0 and "无限" or loopLimit))
+    end
+    if config.timeLimit then
+        timeLimit = config.timeLimit
+        print("已加载时间限制: " .. (timeLimit == 0 and "无限" or timeLimit .. " 秒"))
+    end
+    if config.showResult ~= nil then
+        showExecutionResult = config.showResult
+        print("已加载显示结果: " .. (showExecutionResult and "开启" or "关闭"))
+    end
+end
+
+-- ========== UI 组件 ==========
+section:Toggle("循环执行", "", false, function(v)
+    if v then startLoop() else stopLoop() end
+end)
+
+section:Dropdown("常用功能", '', {"请选择", "repair", "refill", "自定义输入"}, function(s)
+    if s == "请选择" then
+        -- 无操作
+    elseif s == "自定义输入" then
+        args = {""}
+        print("请在下方的自定义输入框中输入命令")
+    else
+        args = {s}
+        print("已选择功能: " .. s)
+    end
+end)
+
+section:Textbox("自定义输入", "", "", function(v)
+    if v ~= "" then
+        args = {v}
+        print("自定义命令已设置: " .. v)
+    end
+end)
+
+section:Slider("循环间隔", "秒", 0.1, 0.01, 2.0, true, function(v)
+    loopInterval = v
+    print("循环间隔设置为: " .. v .. " 秒 (约 " .. math.floor(1/v*10)/10 .. " 次/秒)")
+end)
+
+section:Textbox("循环次数", "0=无限", "0", function(v)
+    local num = tonumber(v)
+    if num and num >= 0 then
+        loopLimit = num
+        print("循环次数设置为: " .. (num == 0 and "无限" or num .. " 次"))
+    else
+        warn("请输入有效的数字 (0或正整数)")
+    end
+end)
+
+-- 新增：时间限制输入
+section:Textbox("时间限制(秒)", "0=无限", "0", function(v)
+    local num = tonumber(v)
+    if num and num >= 0 then
+        timeLimit = num
+        print("时间限制设置为: " .. (num == 0 and "无限" or num .. " 秒"))
+    else
+        warn("请输入有效的数字 (0或正整数)")
+    end
+end)
+
+-- 新增：显示每次执行结果开关
+section:Toggle("显示每次执行结果", "", false, function(v)
+    showExecutionResult = v
+    print("显示执行结果: " .. (v and "开启" or "关闭"))
+end)
+
+-- 新增：保存/加载配置按钮
+section:Button("保存配置", saveConfig)
+section:Button("加载配置", loadConfig)
+
+section:Button("手动触发一次", function()
+    if #args == 0 or args[1] == "" then
+        print("请先选择或输入要执行的命令！")
+        return
+    end
+    local success, err = pcall(function()
+        ReplicatedStorage.Remotes.InputCommand:FireServer(unpack(args))
+    end)
+    if success then
+        currentLoopCount = currentLoopCount + 1
+        print("手动触发成功 (总次数: " .. currentLoopCount .. ")")
+        if showExecutionResult then
+            print("执行成功")
+        end
+    else
+        warn("手动触发失败:", err)
+        if showExecutionResult then
+            print("执行失败: " .. tostring(err))
+        end
+    end
+end)
+
+section:Button("重置选择", function()
+    args = {}
+    currentLoopCount = 0
+    loopLimit = 0
+    timeLimit = 0
+    print("已重置所有选择")
+end)
+
+section:Button("重置计数器", function()
+    currentLoopCount = 0
+    print("计数器已重置为0")
+end)
+
+section:Dropdown("执行模式", '', {"极速模式", "快速模式", "普通模式", "慢速模式", "自定义模式"}, function(s)
+    if s == "极速模式" then
+        loopInterval = 0.01
+    elseif s == "快速模式" then
+        loopInterval = 0.05
+    elseif s == "普通模式" then
+        loopInterval = 0.1
+    elseif s == "慢速模式" then
+        loopInterval = 0.5
+    end
+    if s ~= "自定义模式" then
+        print("执行模式: " .. s .. " (间隔: " .. loopInterval .. " 秒)")
+    end
+end)
+
+section:Button("查看状态", function()
+    local limitText = loopLimit == 0 and "∞" or loopLimit
+    local timeText = timeLimit == 0 and "∞" or (timeLimit .. "秒")
+    local cmdText = #args > 0 and args[1] or "未设置"
+    print("=== 当前状态 ===")
+    print("状态: " .. (isLooping and "运行中" or "停止"))
+    print("当前命令: " .. cmdText)
+    print("执行次数: " .. currentLoopCount .. "/" .. limitText)
+    print("运行时间: " .. (isLooping and math.floor((os.clock()-startTime)*10)/10 .. "秒" : "0秒") .. "/" .. timeText)
+    print("循环间隔: " .. loopInterval .. "秒")
+    print("显示结果: " .. (showExecutionResult and "开启" or "关闭"))
+    print("================")
+end)
+
+section:Label("使用说明:")
+section:Label("1. 选择常用功能或输入自定义命令")
+section:Label("2. 设置间隔、次数、时间限制")
+section:Label("3. 点击开关启动/停止循环")
+section:Label("4. 可用保存/加载配置快速复用")
